@@ -28,6 +28,8 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 .msg{display:flex;gap:14px;padding:8px 16px}
 .msg:hover{background:#2e3035}
 .avatar{width:40px;height:40px;flex:none;border-radius:50%;display:grid;place-items:center;color:#fff}
+.avatar{position:relative;overflow:hidden}
+.avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .msg b{color:#f2f3f5}
 .msg small{margin-left:8px;color:#949ba4}
 .msg p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -35,7 +37,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 footer{display:flex;gap:8px;padding:0 16px 16px}
 textarea{flex:1;min-width:0;resize:none}
 @media(max-width:600px){#app{flex-direction:column}nav{width:auto;flex-direction:row;overflow-x:auto}nav button{white-space:nowrap}#open-settings{margin:0 0 0 auto}}
-dialog{width:min(340px,92vw);border:0;border-radius:8px;background:#313338;color:inherit;padding:20px}
+dialog{max-height:90dvh;overflow-y:auto;width:min(340px,92vw);border:0;border-radius:8px;background:#313338;color:inherit;padding:20px}
 dialog::backdrop{background:#000a}
 dialog h2{margin:0 0 8px;font-size:18px}
 dialog label{display:block;margin:12px 0;font-size:13px;color:#b5bac1}
@@ -73,6 +75,9 @@ dialog input,dialog select{display:block;width:100%;margin-top:4px;font:inherit;
       <option value="hiragino">ヒラギノ</option>
     </select>
   </label>
+  <label>名前を変えるアカウント<select id="account"></select></label>
+  <label>閲覧用の名前（空欄で元の名前）<input id="alias" maxlength="80"></label>
+  <label>ユーザーID<input id="uid" readonly></label>
   <div class="row">
     <button id="logout">ログアウト</button>
     <button id="cancel">キャンセル</button>
@@ -108,13 +113,27 @@ const el = (tag, text, cls) => {
 };
 const forget = () => { try { localStorage.removeItem(KEY); } catch {} };
 
+// id -> { name: 元の名前, alias: 閲覧用の名前 }
+let accounts = {};
+try { accounts = JSON.parse(localStorage.getItem('relay-accounts')) || {}; } catch {}
+const saveAccounts = () => { try { localStorage.setItem('relay-accounts', JSON.stringify(accounts)); } catch {} };
+
 function message(m) {
+  if (m.id) accounts[m.id] = { ...accounts[m.id], name: m.name };
+  const shown = (m.id && accounts[m.id].alias) || m.name;
   const div = el('div', '', 'msg');
-  const avatar = el('div', Array.from(m.name)[0] || '?', 'avatar');
+  const avatar = el('div', Array.from(shown)[0] || '?', 'avatar');
   const hue = Array.from(m.name).reduce((n, c) => n + c.codePointAt(0), 0) * 47 % 360;
   avatar.style.background = `hsl(${hue} 50% 45%)`;
+  if (m.id) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.onerror = () => img.remove(); // 画像がなければ頭文字を表示
+    img.src = `icon/${m.id}.png`;
+    avatar.append(img);
+  }
   const body = el('div', '');
-  body.append(el('b', m.name), el('small', new Date(m.time).toLocaleString('ja-JP')), el('p', m.text));
+  body.append(el('b', shown), el('small', new Date(m.time).toLocaleString('ja-JP')), el('p', m.text));
   div.append(avatar, body);
   return div;
 }
@@ -129,6 +148,7 @@ async function load() {
       const log = $('log');
       const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
       log.replaceChildren(...messages.map(message));
+      saveAccounts();
       if (atBottom) log.scrollTop = log.scrollHeight;
     }
   } catch (e) { status(e.message); }
@@ -197,7 +217,16 @@ function applyFont(value) {
 }
 try { applyFont(localStorage.getItem(FONT_KEY)); } catch {}
 
+function showAccount() {
+  const id = $('account').value;
+  $('uid').value = id;
+  $('alias').value = accounts[id]?.alias || '';
+}
+$('account').onchange = showAccount;
+
 $('open-settings').onclick = () => {
+  $('account').replaceChildren(...Object.entries(accounts).map(([id, a]) => new Option(a.name, id)));
+  showAccount();
   $('new-name').value = $('name').value;
   $('font').value = font;
   $('settings').showModal();
@@ -213,7 +242,10 @@ $('save').onclick = () => {
     const saved = JSON.parse(localStorage.getItem(KEY));
     if (saved) localStorage.setItem(KEY, JSON.stringify({ ...saved, name }));
   } catch {}
+  const account = accounts[$('account').value];
+  if (account) { account.alias = $('alias').value.trim(); saveAccounts(); }
   $('settings').close();
+  load();
 };
 $('logout').onclick = () => { forget(); location.reload(); };
 
